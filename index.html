@@ -518,7 +518,7 @@ function monthlySummaryByCurrency(){
   state.transactions.forEach(function(t){
     if((t.kind==='income'||t.kind==='expense') && t.date && t.date.slice(0,7)===ym){
       var acc = getAccount(t.accountId);
-      if(!acc) return;
+      if(!acc || acc.group==='cxc') return;
       if(!map[acc.currency]) map[acc.currency] = {income:0, expense:0};
       if(t.kind==='income') map[acc.currency].income += t.amount;
       else map[acc.currency].expense += t.amount;
@@ -677,6 +677,9 @@ function renderApp(){
   if(bccrLink) bccrLink.addEventListener('click', function(){
     closeGraficosIfOpen();
   });
+  document.querySelectorAll('[data-cxc-chip]').forEach(function(el){
+    el.addEventListener('click', function(){ ui.tab='cuentas'; ui.pendingDeleteKey=null; renderApp(); });
+  });
   document.querySelectorAll('[data-acc-chip]').forEach(function(el){
     el.addEventListener('click', function(){ openAccountMovementsModal(el.getAttribute('data-acc-chip'), 15); });
   });
@@ -694,7 +697,7 @@ function renderAccountsStrip(){
   if(state.accounts.length===0){
     return '<div class="empty-state" style="padding:14px;">Aún no hay cuentas registradas.</div>';
   }
-  return state.accounts.map(function(a){
+  var normal = state.accounts.filter(function(a){ return !a.group; }).map(function(a){
     var bal = accountBalance(a.id);
     return '<div class="account-chip" data-acc-chip="'+a.id+'" style="cursor:pointer;" title="Ver movimientos recientes">'+
       '<div class="a-name">'+esc(a.name)+'</div>'+
@@ -702,6 +705,136 @@ function renderAccountsStrip(){
       '<div class="a-cur">'+esc(a.currency)+'</div>'+
     '</div>';
   }).join('');
+  var cxc = '';
+  if(state.accounts.some(function(a){ return a.group==='cxc'; })){
+    var tot = cxcTotals();
+    cxc = ['CRC','USD'].map(function(cur){
+      return '<div class="account-chip" data-cxc-chip="1" style="cursor:pointer;" title="Ver Cuentas x Cobrar">'+
+        '<div class="a-name">Cuentas x Cobrar</div>'+
+        '<div class="a-bal '+(tot[cur]<0?'neg':'')+' num">'+fmtCurrency(tot[cur],cur)+'</div>'+
+        '<div class="a-cur">'+cur+'</div>'+
+      '</div>';
+    }).join('');
+  }
+  return normal+cxc;
+}
+
+/* ---------------------------------------------------------
+   CUENTAS X COBRAR (hasta 9 subcuentas, cada una en CRC y USD)
+--------------------------------------------------------- */
+var CXC_MAX = 9;
+function cxcSubs(){
+  var map = {}, order = [];
+  state.accounts.forEach(function(a){
+    if(a.group!=='cxc') return;
+    if(!map[a.sub]){ map[a.sub] = {name:a.sub}; order.push(a.sub); }
+    map[a.sub][a.currency] = a;
+  });
+  return order.map(function(k){ return map[k]; });
+}
+function cxcTotals(){
+  var t = {CRC:0, USD:0};
+  state.accounts.forEach(function(a){
+    if(a.group==='cxc' && (a.currency==='CRC' || a.currency==='USD')) t[a.currency] += accountBalance(a.id);
+  });
+  t.CRC = Math.round(t.CRC*100)/100; t.USD = Math.round(t.USD*100)/100;
+  return t;
+}
+function renderCxcSection(){
+  var subs = cxcSubs();
+  var tot = cxcTotals();
+  var rows = subs.map(function(sub){
+    var inUse = (sub.CRC && isAccountInUse(sub.CRC.id)) || (sub.USD && isAccountInUse(sub.USD.id));
+    var key = 'cxc-'+sub.name;
+    var del;
+    if(ui.pendingDeleteKey===key){
+      del = '<button class="btn btn-danger btn-sm" data-cxc-conf="'+esc(sub.name)+'">Confirmar</button><button class="btn btn-sm" data-cxc-cancel="1">Cancelar</button>';
+    } else if(inUse){
+      del = '<button class="btn btn-ghost btn-sm" disabled title="Tiene movimientos asociados">Eliminar</button>';
+    } else {
+      del = '<button class="btn btn-ghost btn-sm" data-cxc-del="'+esc(sub.name)+'">Eliminar</button>';
+    }
+    function cell(a){
+      if(!a) return '<td>—</td>';
+      var b = accountBalance(a.id);
+      return '<td class="num" style="cursor:pointer;'+(b<0?'color:var(--expense);':'')+'" data-cxc-movs="'+a.id+'" title="Ver movimientos">'+fmtCurrency(b,a.currency)+'</td>';
+    }
+    return '<tr><td><strong>'+esc(sub.name)+'</strong></td>'+cell(sub.CRC)+cell(sub.USD)+
+      '<td><div class="row-actions"><button class="btn btn-ghost btn-sm" data-cxc-edit="'+esc(sub.name)+'">Editar</button>'+del+'</div></td></tr>';
+  }).join('');
+  var body = subs.length===0
+    ? '<div class="empty-state">Aún no hay subcuentas. Use “+ Agregar subcuenta”.</div>'
+    : '<div class="imp-preview-wrap" style="max-height:none;"><table><thead><tr><th>Subcuenta</th><th>Colones (CRC)</th><th>Dólares (USD)</th><th></th></tr></thead><tbody>'+rows+
+      '<tr style="font-weight:700;"><td>Gran total</td><td class="num">'+fmtCurrency(tot.CRC,'CRC')+'</td><td class="num">'+fmtCurrency(tot.USD,'USD')+'</td><td></td></tr></tbody></table></div>';
+  return '<div class="card" style="margin-top:24px;">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">'+
+      '<h3>Cuentas x Cobrar <span style="font-size:13px;font-weight:400;color:var(--ink-muted);">('+subs.length+' de '+CXC_MAX+' subcuentas)</span></h3>'+
+      '<button class="btn btn-primary" id="btn-cxc-add" '+(subs.length>=CXC_MAX?'disabled title="Máximo '+CXC_MAX+' subcuentas"':'')+'>+ Agregar subcuenta</button>'+
+    '</div>'+body+'</div>';
+}
+function openCxcModal(subName){
+  var sub = null;
+  if(subName) sub = cxcSubs().filter(function(x){ return x.name===subName; })[0] || null;
+  var root = document.getElementById('modal-root');
+  root.innerHTML = '<div class="modal-panel">'+
+    '<h3>'+(sub?'Editar subcuenta':'Agregar subcuenta')+'</h3>'+
+    '<div class="field"><label>Nombre de la subcuenta</label><input type="text" id="cx-name" value="'+esc(sub?sub.name:'')+'" placeholder="Ej. Cliente o deudor"><div class="field-error">Ingrese un nombre.</div></div>'+
+    '<div class="field"><label>Saldo inicial en Colones (CRC)</label><input type="number" step="0.01" id="cx-crc" value="'+(sub&&sub.CRC?sub.CRC.initialBalance:0)+'"></div>'+
+    '<div class="field"><label>Saldo inicial en Dólares (USD)</label><input type="number" step="0.01" id="cx-usd" value="'+(sub&&sub.USD?sub.USD.initialBalance:0)+'"></div>'+
+    '<div class="modal-foot"><button class="btn" id="cx-cancel">Cancelar</button><button class="btn btn-primary" id="cx-save">Guardar</button></div>'+
+  '</div>';
+  root.classList.add('open');
+  document.getElementById('cx-cancel').addEventListener('click', closeModal);
+  document.getElementById('cx-save').addEventListener('click', async function(){
+    clearFieldErrors(root);
+    var name = document.getElementById('cx-name').value.trim();
+    var crc = parseFloat(document.getElementById('cx-crc').value); if(isNaN(crc)) crc = 0;
+    var usd = parseFloat(document.getElementById('cx-usd').value); if(isNaN(usd)) usd = 0;
+    crc = Math.round(crc*100)/100; usd = Math.round(usd*100)/100;
+    if(!name){ setFieldError('cx-name','Ingrese un nombre.'); return; }
+    var dup = cxcSubs().some(function(x){ return x.name.toLowerCase()===name.toLowerCase() && (!sub || x.name!==sub.name); });
+    if(dup){ setFieldError('cx-name','Ya existe una subcuenta con ese nombre.'); return; }
+    if(sub){
+      [['CRC',crc],['USD',usd]].forEach(function(p){
+        var a = sub[p[0]];
+        if(a){ a.sub = name; a.name = 'CxC '+name; a.initialBalance = p[1]; }
+      });
+    } else {
+      if(cxcSubs().length>=CXC_MAX){ showToast('Máximo '+CXC_MAX+' subcuentas.'); return; }
+      state.accounts.push({id:uid(), name:'CxC '+name, currency:'CRC', initialBalance:crc, group:'cxc', sub:name});
+      state.accounts.push({id:uid(), name:'CxC '+name, currency:'USD', initialBalance:usd, group:'cxc', sub:name});
+    }
+    await persist('accounts');
+    closeModal();
+    renderApp();
+    showToast('Subcuenta guardada.');
+  });
+}
+function wireCxc(){
+  var add = document.getElementById('btn-cxc-add');
+  if(add) add.addEventListener('click', function(){ openCxcModal(null); });
+  document.querySelectorAll('[data-cxc-edit]').forEach(function(b){
+    b.addEventListener('click', function(){ openCxcModal(b.getAttribute('data-cxc-edit')); });
+  });
+  document.querySelectorAll('[data-cxc-del]').forEach(function(b){
+    b.addEventListener('click', function(){ ui.pendingDeleteKey='cxc-'+b.getAttribute('data-cxc-del'); renderApp(); });
+  });
+  document.querySelectorAll('[data-cxc-cancel]').forEach(function(b){
+    b.addEventListener('click', function(){ ui.pendingDeleteKey=null; renderApp(); });
+  });
+  document.querySelectorAll('[data-cxc-conf]').forEach(function(b){
+    b.addEventListener('click', async function(){
+      var nm = b.getAttribute('data-cxc-conf');
+      state.accounts = state.accounts.filter(function(a){ return !(a.group==='cxc' && a.sub===nm); });
+      await persist('accounts');
+      ui.pendingDeleteKey = null;
+      renderApp();
+      showToast('Subcuenta eliminada.');
+    });
+  });
+  document.querySelectorAll('[data-cxc-movs]').forEach(function(c){
+    c.addEventListener('click', function(){ openAccountMovementsModal(c.getAttribute('data-cxc-movs'), 30); });
+  });
 }
 
 function localISO(d){
@@ -1204,12 +1337,13 @@ function wireTransferTableRowEvents(){
    CUENTAS
 --------------------------------------------------------- */
 function renderCuentasTab(){
-  var cardsHtml = state.accounts.length===0
+  var plainAccs = state.accounts.filter(function(a){ return !a.group; });
+  var cardsHtml = plainAccs.length===0
     ? '<div class="empty-state">No hay cuentas registradas.</div>'
-    : '<div class="acct-cards">'+state.accounts.map(renderAccountCard).join('')+'</div>';
+    : '<div class="acct-cards">'+plainAccs.map(renderAccountCard).join('')+'</div>';
   return '<div class="page-head"><h2>Cuentas bancarias</h2>'+
       '<button class="btn btn-primary" id="btn-new-account">+ Agregar cuenta</button>'+
-    '</div>'+cardsHtml+
+    '</div>'+cardsHtml+renderCxcSection()+
     '<div style="margin-top:32px;display:flex;justify-content:flex-end;">'+
       '<img src="'+WDS_LOGO+'" alt="WDS" style="width:100px;height:100px;border-radius:50%;object-fit:cover;border:1px solid var(--line);">'+
     '</div>';
@@ -1251,6 +1385,7 @@ function renderAccountCard(a){
 }
 function wireCuentasTab(){
   document.getElementById('btn-new-account').addEventListener('click', function(){ openAccountModal(); });
+  wireCxc();
   document.querySelectorAll('[data-action="toggle-quick"]').forEach(function(btn){
     btn.addEventListener('click', function(){
       var id = btn.getAttribute('data-id');
