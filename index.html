@@ -723,6 +723,39 @@ function renderAccountsStrip(){
    CUENTAS X COBRAR (hasta 9 subcuentas, cada una en CRC y USD)
 --------------------------------------------------------- */
 var CXC_MAX = 9;
+function cxcLinkFieldHtml(type, editing){
+  var subs = cxcSubs();
+  if(!subs.length) return '';
+  var on = !!(editing && editing.cxcSub);
+  var selSub = on ? editing.cxcSub : subs[0].name;
+  var eff = on ? editing.cxcEffect : (type==='expense' ? 'inc' : 'dec');
+  var subOpts = subs.map(function(x){ return '<option value="'+esc(x.name)+'" '+(x.name===selSub?'selected':'')+'>'+esc(x.name)+'</option>'; }).join('');
+  return '<div class="field" id="f-cxc-wrap">'+
+    '<label style="display:flex;gap:8px;align-items:center;cursor:pointer;"><input type="checkbox" id="f-cxc-on" '+(on?'checked':'')+'> Afecta una subcuenta de Cuentas x Cobrar</label>'+
+    '<div id="f-cxc-box" style="display:'+(on?'block':'none')+';margin-top:8px;">'+
+      '<select id="f-cxc-sub">'+subOpts+'</select>'+
+      '<select id="f-cxc-eff" style="margin-top:8px;">'+
+        '<option value="inc" '+(eff==='inc'?'selected':'')+'>Aumenta lo que me deben</option>'+
+        '<option value="dec" '+(eff==='dec'?'selected':'')+'>Disminuye lo que me deben</option>'+
+      '</select>'+
+      '<div style="font-size:12.5px;color:var(--ink-muted);margin-top:6px;">El mismo monto se registra también en la subcuenta, en la misma moneda del banco.</div>'+
+    '</div>'+
+    '<div class="field-error">Elija una subcuenta válida.</div>'+
+  '</div>';
+}
+function syncCxcMirror(record){
+  state.transactions = state.transactions.filter(function(t){ return t.linkedTo!==record.id; });
+  if(!record.cxcSub) return;
+  var bank = getAccount(record.accountId);
+  var sub = cxcSubs().filter(function(x){ return x.name===record.cxcSub; })[0];
+  var target = (bank && sub) ? sub[bank.currency] : null;
+  if(!target) return;
+  state.transactions.push({
+    id: uid(), kind: record.cxcEffect==='inc' ? 'income' : 'expense', date: record.date,
+    accountId: target.id, amount: record.amount, category: record.category, party: record.party,
+    description: record.description, notes: record.notes||'', hasImage:false, hasImage2:false, linkedTo: record.id
+  });
+}
 function cxcSubs(){
   var map = {}, order = [];
   state.accounts.forEach(function(a){
@@ -795,6 +828,11 @@ function openCxcModal(subName){
     var dup = cxcSubs().some(function(x){ return x.name.toLowerCase()===name.toLowerCase() && (!sub || x.name!==sub.name); });
     if(dup){ setFieldError('cx-name','Ya existe una subcuenta con ese nombre.'); return; }
     if(sub){
+      var oldName = sub.name;
+      if(oldName!==name){
+        state.transactions.forEach(function(t){ if(t.cxcSub===oldName) t.cxcSub = name; });
+        await persist('transactions');
+      }
       [['CRC',crc],['USD',usd]].forEach(function(p){
         var a = sub[p[0]];
         if(a){ a.sub = name; a.name = 'CxC '+name; a.initialBalance = p[1]; }
@@ -1049,7 +1087,7 @@ function renderResumenTab(){
         '</div>';
       }).join('')+'</div>';
 
-  var recent = state.transactions.slice().sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); }).slice(0,8);
+  var recent = state.transactions.filter(function(t){ return !t.linkedTo; }).sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); }).slice(0,8);
   var recentHtml = recent.length===0
     ? '<div class="empty-state">Todavía no ha registrado ingresos, gastos ni transferencias.<br>Use el botón “+” para agregar el primero.</div>'
     : '<table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cuenta</th><th>Descripción</th><th>Monto</th></tr></thead><tbody>'+
@@ -1121,6 +1159,7 @@ function renderMovimientosTab(){
 function filteredMovimientos(){
   return state.transactions.filter(function(t){
     if(t.kind!=='income' && t.kind!=='expense') return false;
+    if(t.linkedTo && ui.filters.account==='all') return false;
     if(ui.filters.account!=='all' && t.accountId!==ui.filters.account) return false;
     if(ui.filters.kind!=='all' && t.kind!==ui.filters.kind) return false;
     if(ui.filters.from && t.date < ui.filters.from) return false;
@@ -1181,7 +1220,15 @@ function renderTxRow(t){
   var sign = t.kind==='income' ? '+ ' : '- ';
   var key = 'tx-'+t.id;
   var actions;
-  if(ui.pendingDeleteKey===key){
+  var cxcTag = t.cxcSub
+    ? ' <span class="badge" style="background:#FFF1E6;color:#8A3B0A;border:1px solid #E8762C;" title="Afecta Cuentas x Cobrar">CxC · '+esc(t.cxcSub)+(t.cxcEffect==='dec'?' ↓':' ↑')+'</span>'
+    : '';
+  if(t.linkedTo){
+    var par = state.transactions.filter(function(x){ return x.id===t.linkedTo; })[0];
+    var parAcc = par ? getAccount(par.accountId) : null;
+    cxcTag = ' <span class="badge" style="background:#FFF1E6;color:#8A3B0A;border:1px solid #E8762C;">Vinculado'+(parAcc?' · '+esc(parAcc.name):'')+'</span>';
+    actions = '<span style="font-size:12px;color:var(--ink-muted);">Se edita desde el movimiento del banco</span>';
+  } else if(ui.pendingDeleteKey===key){
     actions = '<button class="btn btn-danger btn-sm" data-action="confirm-delete-tx" data-id="'+t.id+'">Confirmar</button>'+
               '<button class="btn btn-sm" data-action="cancel-delete-tx">Cancelar</button>';
   } else {
@@ -1191,7 +1238,7 @@ function renderTxRow(t){
       '<button class="btn btn-ghost btn-sm" data-action="delete-tx" data-id="'+t.id+'">Eliminar</button>';
   }
   return '<tr><td>'+fmtDate(t.date)+'</td><td>'+badge+'</td><td>'+esc(acc.name)+'</td>'+
-    '<td>'+esc(t.category||'—')+'</td><td>'+esc(t.party||'—')+'</td><td>'+esc(t.description||'')+'</td>'+
+    '<td>'+esc(t.category||'—')+'</td><td>'+esc(t.party||'—')+'</td><td>'+esc(t.description||'')+cxcTag+'</td>'+
     '<td class="num '+amtClass+'">'+sign+fmtCurrency(t.amount, acc.currency)+'</td>'+
     '<td><div class="row-actions">'+actions+'</div></td></tr>';
 }
@@ -1231,7 +1278,7 @@ function wireTxTableRowEvents(){
   wrap.querySelectorAll('[data-action="confirm-delete-tx"]').forEach(function(btn){
     btn.addEventListener('click', async function(){
       var id = btn.getAttribute('data-id');
-      state.transactions = state.transactions.filter(function(t){ return t.id!==id; });
+      state.transactions = state.transactions.filter(function(t){ return t.id!==id && t.linkedTo!==id; });
       await persist('transactions');
       await deleteTxImages(id);
       ui.pendingDeleteKey = null;
@@ -1320,7 +1367,7 @@ function wireTransferTableRowEvents(){
   wrap.querySelectorAll('[data-action="confirm-delete-tr"]').forEach(function(btn){
     btn.addEventListener('click', async function(){
       var id = btn.getAttribute('data-id');
-      state.transactions = state.transactions.filter(function(t){ return t.id!==id; });
+      state.transactions = state.transactions.filter(function(t){ return t.id!==id && t.linkedTo!==id; });
       await persist('transactions');
       await deleteTxImages(id);
       ui.pendingDeleteKey = null;
@@ -1483,7 +1530,7 @@ function renderChipList(list, deleteAction, viewSrc){
 
 /* Ventana con todos los movimientos de una categoría o proveedor, de más reciente a más antiguo */
 function openMovementsByModal(title, filterFn){
-  var list = state.transactions.filter(filterFn).sort(function(a,b){
+  var list = state.transactions.filter(function(t){ return !t.linkedTo && filterFn(t); }).sort(function(a,b){
     var d = (b.date||'').localeCompare(a.date||'');
     return d!==0 ? d : String(b.id||'').localeCompare(String(a.id||''));
   });
@@ -1605,7 +1652,7 @@ function currentQuarter(){ return Math.ceil(parseInt(todayISO().slice(5,7),10)/3
 function computeExpenseByConceptoCRC(fromYm, toYm){
   var totals = {};
   state.transactions.forEach(function(t){
-    if(t.kind !== 'expense') return;
+    if(t.kind !== 'expense' || t.linkedTo) return;
     if(!t.date) return;
     var tym = t.date.slice(0,7);
     if(tym < fromYm || tym > toYm) return;
@@ -2189,6 +2236,7 @@ function wireRespaldoTab(){
    BORRAR DATOS (conjunto filtrado o reinicio total)
 --------------------------------------------------------- */
 function matchesDeleteFilter(t, f){
+  if(t.linkedTo) return false;
   if(f.kind==='movements' && t.kind==='transfer') return false;
   if(f.kind==='income' && t.kind!=='income') return false;
   if(f.kind==='expense' && t.kind!=='expense') return false;
@@ -2228,6 +2276,8 @@ function refreshDeleteFilterUI(){
       var deletedCount = toDelete.length;
       for(var i=0;i<toDelete.length;i++){ if(toDelete[i].hasImage || toDelete[i].hasImage2){ await deleteTxImages(toDelete[i].id); } }
       state.transactions = state.transactions.filter(function(t){ return keepSet[t.id]; });
+      var aliveIds = {}; state.transactions.forEach(function(t){ aliveIds[t.id]=1; });
+      state.transactions = state.transactions.filter(function(t){ return !t.linkedTo || aliveIds[t.linkedTo]; });
       await persist('transactions');
       delFilteredPendingConfirm = false;
       renderApp();
@@ -2401,7 +2451,7 @@ function renderImportPreviewTable(rows){
 function exportMovementsCSV(){
   var headers = ['Fecha','Tipo','Cuenta','Categoria','Proveedor_Cliente','Descripcion','Monto','Notas'];
   var rows = state.transactions
-    .filter(function(t){ return t.kind==='income' || t.kind==='expense'; })
+    .filter(function(t){ return (t.kind==='income' || t.kind==='expense') && !t.linkedTo; })
     .sort(function(a,b){ return (a.date||'').localeCompare(b.date||''); })
     .map(function(t){
       var acc = getAccount(t.accountId);
@@ -2639,7 +2689,8 @@ function buildTxModalHtml(type, editing){
         '<div class="inline-add" id="f-newparty-box"><input type="text" id="f-newparty-input" placeholder="Nombre"><button type="button" class="btn btn-sm" id="f-newparty-add-btn">Agregar</button></div>'+
       '</div>'+
       '<div class="field"><label>Monto</label><div class="amount-row"><span class="currency-tag" id="f-currency-label">'+(selAcc?selAcc.currency:'')+'</span><input type="number" step="0.01" min="0" id="f-amount" value="'+esc(amountVal)+'"></div><div class="field-error">Ingrese un monto válido.</div></div>'+
-      '<div class="field"><label>Descripción</label><input type="text" id="f-desc" value="'+esc(editing? editing.description:'')+'" placeholder="Detalle de la operación"><div class="field-error">Ingrese una descripción.</div></div>';
+      '<div class="field"><label>Descripción</label><input type="text" id="f-desc" value="'+esc(editing? editing.description:'')+'" placeholder="Detalle de la operación"><div class="field-error">Ingrese una descripción.</div></div>'+
+      cxcLinkFieldHtml(type, editing);
   } else {
     function findAcc(nm,cur){
       var n = nm.toLowerCase();
@@ -2709,7 +2760,21 @@ function wireTxModal(type, editing){
     accSel.addEventListener('change', function(){
       var acc = getAccount(this.value);
       document.getElementById('f-currency-label').textContent = acc? acc.currency : '';
+      updateCxcAvailability();
     });
+    function updateCxcAvailability(){
+      var wrap = document.getElementById('f-cxc-wrap');
+      if(!wrap) return;
+      var acc = getAccount(accSel.value);
+      var ok = !!acc && !acc.group && (acc.currency==='CRC' || acc.currency==='USD');
+      wrap.style.display = ok ? '' : 'none';
+      if(!ok){ var cb0 = document.getElementById('f-cxc-on'); if(cb0) cb0.checked = false; document.getElementById('f-cxc-box').style.display='none'; }
+    }
+    var cxcCb = document.getElementById('f-cxc-on');
+    if(cxcCb){
+      cxcCb.addEventListener('change', function(){ document.getElementById('f-cxc-box').style.display = this.checked ? 'block' : 'none'; });
+      updateCxcAvailability();
+    }
     var catSel = document.getElementById('f-category');
     catSel.addEventListener('change', function(){
       document.getElementById('f-newcat-box').style.display = this.value==='__new__' ? 'flex' : 'none';
@@ -2839,6 +2904,18 @@ async function handleTxSave(type, editingId){
     record.party = (party==='__new__' || !party) ? '' : party;
     record.amount = Math.round(amount*100)/100;
     record.description = desc;
+    var cxcOn = document.getElementById('f-cxc-on');
+    if(cxcOn && cxcOn.checked){
+      var bankAcc = getAccount(accountId);
+      var subName = document.getElementById('f-cxc-sub').value;
+      var subObj = cxcSubs().filter(function(x){ return x.name===subName; })[0];
+      if(!bankAcc || bankAcc.group || !subObj || !subObj[bankAcc.currency]){
+        setFieldError('f-cxc-sub','Elija una subcuenta válida (el banco debe estar en Colones o Dólares).');
+        return;
+      }
+      record.cxcSub = subName;
+      record.cxcEffect = document.getElementById('f-cxc-eff').value==='dec' ? 'dec' : 'inc';
+    }
   } else {
     var fromId = document.getElementById('f-from').value;
     var toId = document.getElementById('f-to').value;
@@ -2885,6 +2962,7 @@ async function handleTxSave(type, editingId){
   } else {
     state.transactions.push(record);
   }
+  if(type==='income' || type==='expense') syncCxcMirror(record);
   await persist('transactions');
   if(pendingImage && pendingImage!=='REMOVE'){ await saveImage(record.id, pendingImage); }
   if(pendingImage==='REMOVE'){ await deleteImageKey(record.id); }
