@@ -445,6 +445,17 @@ async function loadState(){
     var abRes = await storage.get('auto_backup_enabled', false);
     autoBackupEnabled = abRes.value !== 'false';
   }catch(e){ autoBackupEnabled = true; }
+  try{
+    var arRes = await storage.get('auto_regs', false);
+    var arList = JSON.parse(arRes.value);
+    if(Array.isArray(arList) && arList.length && typeof AUTO_REGS!=='undefined'){
+      AUTO_REGS.length = 0;
+      arList.forEach(function(r){ AUTO_REGS.push(r); });
+    }
+  }catch(e){ /* sin cambios guardados: se usa la tabla por defecto */ }
+}
+async function saveAutoRegs(){
+  try{ await storage.set('auto_regs', JSON.stringify(AUTO_REGS), false); }catch(e){ console.error(e); }
 }
 
 async function maybeAutoBackupToDevice(){
@@ -2158,7 +2169,7 @@ async function collectFullBackup(){
   return {
     app:'WDS Finance', version:1, exportedAt:new Date().toISOString(),
     accounts: state.accounts, catIncome: state.catIncome, catExpense: state.catExpense,
-    suppliers: state.suppliers, transactions: state.transactions, images: images
+    suppliers: state.suppliers, transactions: state.transactions, images: images, autoRegs: AUTO_REGS
   };
 }
 
@@ -2219,6 +2230,11 @@ function wireRespaldoTab(){
       state.transactions = pendingBackup.transactions || [];
       await persist('accounts'); await persist('catIncome'); await persist('catExpense');
       await persist('suppliers'); await persist('transactions');
+      if(Array.isArray(pendingBackup.autoRegs) && pendingBackup.autoRegs.length){
+        AUTO_REGS.length = 0;
+        pendingBackup.autoRegs.forEach(function(r){ AUTO_REGS.push(r); });
+        await saveAutoRegs();
+      }
       var images = pendingBackup.images || {};
       for(var id in images){ await saveImage(id, images[id]); }
       ui.tab = 'resumen';
@@ -2684,9 +2700,11 @@ function buildTxModalHtml(type, editing){
       '<div class="field"><label>Categoría</label><select id="f-category">'+listOptionsHtml(catList, editing? editing.category : ((modalState.preset && modalState.preset.category) || ''))+'</select>'+
         '<div class="field-error">Seleccione o agregue una categoría.</div>'+
         '<div class="inline-add" id="f-newcat-box"><input type="text" id="f-newcat-input" placeholder="Nombre de la categoría"><button type="button" class="btn btn-sm" id="f-newcat-add-btn">Agregar</button></div>'+
+        (editing ? renameBoxHtml('cat') : '')+
       '</div>'+
       '<div class="field"><label>'+partyLabel+'</label><select id="f-party"><option value="">— Ninguno —</option>'+listOptionsHtml(state.suppliers, editing? editing.party : ((modalState.preset && modalState.preset.party) || ''))+'</select>'+
         '<div class="inline-add" id="f-newparty-box"><input type="text" id="f-newparty-input" placeholder="Nombre"><button type="button" class="btn btn-sm" id="f-newparty-add-btn">Agregar</button></div>'+
+        (editing ? renameBoxHtml('party') : '')+
       '</div>'+
       '<div class="field"><label>Monto</label><div class="amount-row"><span class="currency-tag" id="f-currency-label">'+(selAcc?selAcc.currency:'')+'</span><input type="number" step="0.01" min="0" id="f-amount" value="'+esc(amountVal)+'"></div><div class="field-error">Ingrese un monto válido.</div></div>'+
       '<div class="field"><label>Descripción</label><input type="text" id="f-desc" value="'+esc(editing? editing.description:'')+'" placeholder="Detalle de la operación"><div class="field-error">Ingrese una descripción.</div></div>'+
@@ -2734,6 +2752,45 @@ function buildTxModalHtml(type, editing){
     '</form>'+
     '<div class="modal-foot"><button type="button" class="btn" id="tx-cancel">Cancelar</button><button type="button" class="btn btn-primary" id="tx-save">Guardar</button></div>'+
   '</div>';
+}
+
+function renameBoxHtml(kind){
+  return '<div style="margin-top:6px;"><button type="button" class="btn-link" id="f-ren-'+kind+'-btn" style="font-size:13px;">✎ Renombrar</button></div>'+
+    '<div class="inline-add" id="f-ren-'+kind+'-box"><input type="text" id="f-ren-'+kind+'-input" placeholder="Nuevo nombre"><button type="button" class="btn btn-sm" id="f-ren-'+kind+'-save">Guardar nombre</button></div>'+
+    '<div style="font-size:12px;color:var(--ink-muted);display:none;" id="f-ren-'+kind+'-hint">El cambio se aplica a todos los movimientos que usan este nombre.</div>';
+}
+
+async function renameCatalogItem(kind, type, oldName, newName){
+  // kind: 'cat' | 'party'. Devuelve true si se renombró.
+  var list = kind==='cat' ? (type==='income' ? state.catIncome : state.catExpense) : state.suppliers;
+  var idx = list.indexOf(oldName);
+  if(idx===-1){ showToast('No se encontró el nombre original.'); return false; }
+  if(newName!==oldName && list.indexOf(newName)!==-1){ showToast('Ya existe "'+newName+'" en la lista.'); return false; }
+  list[idx] = newName;
+  var kindOf = {};
+  state.transactions.forEach(function(t){ kindOf[t.id] = t.kind; });
+  state.transactions.forEach(function(t){
+    if(kind==='cat'){
+      var k = t.linkedTo ? kindOf[t.linkedTo] : t.kind;
+      if(t.category===oldName && k===type) t.category = newName;
+    } else if(t.party===oldName){
+      t.party = newName;
+    }
+  });
+  state.recurring.forEach(function(r){
+    if(kind==='cat'){ if(type==='expense' && r.category===oldName) r.category = newName; }
+    else if(r.party===oldName) r.party = newName;
+  });
+  var autoChanged = false;
+  AUTO_REGS.forEach(function(r){
+    if(kind==='cat'){ if(type==='expense' && r.cat===oldName){ r.cat = newName; autoChanged = true; } }
+    else if(r.party===oldName){ r.party = newName; autoChanged = true; }
+  });
+  await persist(kind==='cat' ? (type==='income'?'catIncome':'catExpense') : 'suppliers');
+  await persist('transactions');
+  await persist('recurring');
+  if(autoChanged) await saveAutoRegs();
+  return true;
 }
 
 function rebuildSelectOptions(selectId, list, selectValue){
@@ -2789,6 +2846,34 @@ function wireTxModal(type, editing){
       rebuildSelectOptions('f-category', list, val);
       document.getElementById('f-newcat-box').style.display='none';
       input.value='';
+    });
+    [['cat','f-category'],['party','f-party']].forEach(function(pr){
+      var kind = pr[0], selId = pr[1];
+      var rbtn = document.getElementById('f-ren-'+kind+'-btn');
+      if(!rbtn) return;
+      var rbox = document.getElementById('f-ren-'+kind+'-box');
+      var rinput = document.getElementById('f-ren-'+kind+'-input');
+      var rhint = document.getElementById('f-ren-'+kind+'-hint');
+      rbtn.addEventListener('click', function(){
+        var cur = document.getElementById(selId).value;
+        if(!cur || cur==='__new__'){ showToast('Seleccione primero un elemento de la lista.'); return; }
+        rinput.value = cur;
+        rbox.style.display = 'flex';
+        rhint.style.display = 'block';
+        rinput.focus();
+      });
+      document.getElementById('f-ren-'+kind+'-save').addEventListener('click', async function(){
+        var oldName = document.getElementById(selId).value;
+        var newName = rinput.value.trim();
+        if(!newName){ showToast('Escriba el nuevo nombre.'); return; }
+        if(newName===oldName){ rbox.style.display='none'; rhint.style.display='none'; return; }
+        var ok = await renameCatalogItem(kind, type, oldName, newName);
+        if(!ok) return;
+        var list = kind==='cat' ? (type==='income' ? state.catIncome : state.catExpense) : state.suppliers;
+        rebuildSelectOptions(selId, list, newName);
+        rbox.style.display='none'; rhint.style.display='none';
+        showToast('Nombre actualizado en todos los movimientos.');
+      });
     });
     var partySel = document.getElementById('f-party');
     partySel.addEventListener('change', function(){
