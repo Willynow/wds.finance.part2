@@ -1937,10 +1937,15 @@ function wireGraficosTab(){
 --------------------------------------------------------- */
 var PORPAGAR_ACCOUNT_NAME = 'Por Pagar';
 
-async function ensurePorPagarAccount(){
-  var acc = state.accounts.filter(function(a){ return a.name.trim().toLowerCase() === PORPAGAR_ACCOUNT_NAME.toLowerCase(); })[0];
+var PORPAGAR_USD_NAME = 'Por Pagar USD';
+function porPagarNameFor(cur){ return cur==='USD' ? PORPAGAR_USD_NAME : PORPAGAR_ACCOUNT_NAME; }
+
+async function ensurePorPagarAccount(cur){
+  cur = cur==='USD' ? 'USD' : 'CRC';
+  var nm = porPagarNameFor(cur);
+  var acc = state.accounts.filter(function(a){ return a.name.trim().toLowerCase() === nm.toLowerCase(); })[0];
   if(acc) return acc;
-  acc = {id:uid(), name:PORPAGAR_ACCOUNT_NAME, currency:'CRC', initialBalance:0};
+  acc = {id:uid(), name:nm, currency:cur, initialBalance:0};
   state.accounts.push(acc);
   await persist('accounts');
   return acc;
@@ -1951,7 +1956,7 @@ function renderRecurrentesTab(){
   ui.recurringMonth = ym;
   var listHtml = state.recurring.length===0
     ? '<div class="empty-state">Aún no hay movimientos recurrentes definidos.</div>'
-    : '<table><thead><tr><th>Concepto</th><th>Categoría</th><th>Proveedor</th><th>Monto sugerido</th><th></th></tr></thead><tbody>'+
+    : '<table><thead><tr><th>Concepto</th><th>Categoría</th><th>Proveedor</th><th>Moneda</th><th>Monto sugerido</th><th></th></tr></thead><tbody>'+
         state.recurring.map(renderRecurringRow).join('')+
       '</tbody></table>';
 
@@ -1959,7 +1964,7 @@ function renderRecurrentesTab(){
       '<button class="btn btn-primary" id="btn-new-recurring">+ Agregar recurrente</button>'+
     '</div>'+
     '<div class="card">'+
-      '<p style="color:#000;font-size:16px;margin-top:0;">Estas plantillas se usan para generar, con un toque, los gastos fijos de cada mes en la cuenta <strong>"'+PORPAGAR_ACCOUNT_NAME+'"</strong>. Luego, cuando los pague, edite cada movimiento y cámbiele la cuenta bancaria correspondiente.</p>'+
+      '<p style="color:#000;font-size:16px;margin-top:0;">Estas plantillas se usan para generar, con un toque, los gastos fijos de cada mes en la cuenta <strong>"'+PORPAGAR_ACCOUNT_NAME+'"</strong> (colones) o <strong>"'+PORPAGAR_USD_NAME+'"</strong> (dólares), según la moneda de cada plantilla. Luego, cuando los pague, edite cada movimiento y cámbiele la cuenta bancaria correspondiente.</p>'+
       listHtml+
     '</div>'+
     '<div class="card" style="margin-top:16px;">'+
@@ -1981,7 +1986,8 @@ function renderRecurringRow(r){
               '<button class="btn btn-ghost btn-sm" data-action="delete-rec" data-id="'+r.id+'">Eliminar</button>';
   }
   return '<tr><td>'+esc(r.name)+'</td><td>'+esc(r.category)+'</td><td>'+esc(r.party||'—')+'</td>'+
-    '<td class="num">'+fmtCurrency(r.defaultAmount,'CRC')+'</td><td><div class="row-actions">'+actions+'</div></td></tr>';
+    '<td>'+(r.currency==='USD'?'Dólares ($)':'Colones (₡)')+'</td>'+
+    '<td class="num">'+fmtCurrency(r.defaultAmount, r.currency==='USD'?'USD':'CRC')+'</td><td><div class="row-actions">'+actions+'</div></td></tr>';
 }
 
 function wireRecurrentesTab(){
@@ -2019,10 +2025,13 @@ function wireRecurrentesTab(){
     var statusBox = document.getElementById('recurring-generate-status');
     try{
       var ym = document.getElementById('recurring-month').value || currentYearMonth();
-      var porPagar = await ensurePorPagarAccount();
-      var created = 0, skipped = [];
+      var porPagarMap = {};
+      var created = 0, skipped = [], createdAccIds = [];
       for(var i=0;i<state.recurring.length;i++){
         var r = state.recurring[i];
+        var rcur = r.currency==='USD' ? 'USD' : 'CRC';
+        if(!porPagarMap[rcur]) porPagarMap[rcur] = await ensurePorPagarAccount(rcur);
+        var porPagar = porPagarMap[rcur];
         var yaExiste = state.transactions.some(function(t){
           return t.kind==='expense' && t.accountId===porPagar.id && t.category===r.category && t.date && t.date.slice(0,7)===ym;
         });
@@ -2035,15 +2044,16 @@ function wireRecurrentesTab(){
           description: 'Pago '+r.name+' '+monthLabelEs(ym), notes:'', hasImage:false
         });
         created++;
+        if(createdAccIds.indexOf(porPagar.id)===-1) createdAccIds.push(porPagar.id);
       }
       await persist('catExpense'); await persist('suppliers'); await persist('transactions');
-      var msg = created+' movimiento(s) generado(s) en "'+PORPAGAR_ACCOUNT_NAME+'".';
+      var msg = created+' movimiento(s) generado(s) en las cuentas "Por Pagar".';
       if(skipped.length>0) msg += ' Ya existían y se omitieron: '+skipped.join(', ')+'.';
       statusBox.textContent = msg;
-      showToast(created>0 ? 'Movimientos generados en "'+PORPAGAR_ACCOUNT_NAME+'".' : 'No se generó ningún movimiento nuevo (ya existían).');
+      showToast(created>0 ? 'Movimientos generados en "Por Pagar".' : 'No se generó ningún movimiento nuevo (ya existían).');
       if(created>0){
         ui.tab = 'movimientos';
-        ui.filters.account = porPagar.id;
+        ui.filters.account = createdAccIds.length===1 ? createdAccIds[0] : 'all';
         renderApp();
         return;
       }
@@ -2059,11 +2069,15 @@ function openRecurringModal(existing){
     '<div class="field"><label>Concepto</label><input type="text" id="rf-name" value="'+esc(existing? existing.name:'')+'" placeholder="Ej. Condominio"><div class="field-error">Ingrese un nombre.</div></div>'+
     '<div class="field"><label>Categoría</label><input type="text" id="rf-category" value="'+esc(existing? existing.category:'')+'" placeholder="Ej. Servicios públicos"><div class="field-error">Ingrese una categoría.</div></div>'+
     '<div class="field"><label>Proveedor (opcional)</label><input type="text" id="rf-party" value="'+esc(existing? existing.party:'')+'" placeholder="Ej. Condom.Bosque Real"></div>'+
-    '<div class="field"><label>Monto sugerido (₡)</label><input type="number" step="0.01" min="0" id="rf-amount" value="'+(existing? existing.defaultAmount:'')+'"><div class="field-error">Ingrese un monto válido.</div></div>'+
+    '<div class="field"><label>Moneda</label><select id="rf-currency"><option value="CRC" '+((!existing || existing.currency!=='USD')?'selected':'')+'>Colones (₡)</option><option value="USD" '+((existing && existing.currency==='USD')?'selected':'')+'>Dólares ($)</option></select></div>'+
+    '<div class="field"><label id="rf-amount-label">Monto sugerido</label><input type="number" step="0.01" min="0" id="rf-amount" value="'+(existing? existing.defaultAmount:'')+'"><div class="field-error">Ingrese un monto válido.</div></div>'+
     '<div class="modal-foot"><button class="btn" id="rf-cancel">Cancelar</button><button class="btn btn-primary" id="rf-save">Guardar</button></div>'+
   '</div>';
   root.classList.add('open');
   document.getElementById('rf-cancel').addEventListener('click', closeModal);
+  function updRfLabel(){ document.getElementById('rf-amount-label').textContent = 'Monto sugerido ('+(document.getElementById('rf-currency').value==='USD'?'$':'₡')+')'; }
+  document.getElementById('rf-currency').addEventListener('change', updRfLabel);
+  updRfLabel();
   document.getElementById('rf-save').addEventListener('click', async function(){
     clearFieldErrors(root);
     var name = document.getElementById('rf-name').value.trim();
@@ -2075,10 +2089,11 @@ function openRecurringModal(existing){
     if(!category){ setFieldError('rf-category','Ingrese una categoría.'); ok=false; }
     if(!amount || amount<=0 || isNaN(amount)){ setFieldError('rf-amount','Ingrese un monto válido.'); ok=false; }
     if(!ok) return;
+    var currency = document.getElementById('rf-currency').value==='USD' ? 'USD' : 'CRC';
     if(existing){
-      existing.name=name; existing.category=category; existing.party=party; existing.defaultAmount=Math.round(amount*100)/100;
+      existing.name=name; existing.category=category; existing.party=party; existing.defaultAmount=Math.round(amount*100)/100; existing.currency=currency;
     } else {
-      state.recurring.push({id:uid(), name:name, category:category, party:party, defaultAmount:Math.round(amount*100)/100});
+      state.recurring.push({id:uid(), name:name, category:category, party:party, defaultAmount:Math.round(amount*100)/100, currency:currency});
     }
     await persist('recurring');
     closeModal();
