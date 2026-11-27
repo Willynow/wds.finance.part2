@@ -639,7 +639,7 @@ function renderApp(){
             '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'">'+navItem('graficos','Gráficos')+'</div>'+
             '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button class="nav-btn" id="btn-open-calc-simple">Calculadora</button></div>'+
             '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button class="nav-btn" id="btn-open-calc">Calculadora Financiera</button></div>'+
-            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><a class="nav-btn" id="link-bccr" href="https://sdd.bccr.fi.cr/es/IndicadoresEconomicos/Inicio/Contenedor/6?Cuadro=1" target="_blank" rel="noopener" style="text-decoration:none;display:block;">Valor de Cambio (BCCR)</a><a class="nav-btn" id="link-davi" href="https://servicios.davivienda.cr/master/v1/davicotizador/" target="_blank" rel="noopener" style="text-decoration:none;display:block;margin-top:6px;">Valor de Cambio (Davivienda)</a></div>'+
+            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button type="button" class="nav-btn" id="btn-fx" style="display:block;width:100%;text-align:left;">Valor de Cambio '+(ui.fxOpen?'▴':'▾')+'</button><div id="fx-sub" style="'+(ui.fxOpen?'':'display:none;')+'margin:6px 0 0 14px;"><a class="nav-btn" id="link-bccr" href="https://sdd.bccr.fi.cr/es/IndicadoresEconomicos/Inicio/Contenedor/6?Cuadro=1" target="_blank" rel="noopener" style="text-decoration:none;display:block;">BCCR</a><a class="nav-btn" id="link-davi" href="https://servicios.davivienda.cr/master/v1/davicotizador/" target="_blank" rel="noopener" style="text-decoration:none;display:block;margin-top:6px;">Davivienda</a></div></div>'+
           '</div>'+
         '</nav>'+
       '</aside>'+
@@ -684,6 +684,8 @@ function renderApp(){
     closeGraficosIfOpen();
     openFinCalcModal();
   });
+  var fxBtn = document.getElementById('btn-fx');
+  if(fxBtn) fxBtn.addEventListener('click', function(){ ui.fxOpen = !ui.fxOpen; renderApp(); });
   var daviLink = document.getElementById('link-davi');
   if(daviLink) daviLink.addEventListener('click', function(){ closeGraficosIfOpen(); });
   var bccrLink = document.getElementById('link-bccr');
