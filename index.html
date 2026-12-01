@@ -75,6 +75,7 @@
   .nav-tools-group{display:flex;flex-direction:column;gap:6px;perspective:700px;}
   .tool-flip{display:flex;}
   .tool-flip>*{flex:1 1 auto;width:100%;}
+  #graf-sub .nav-btn,#fx-sub .nav-btn{width:100%;box-sizing:border-box;text-align:left;}
   @keyframes flipShow{from{transform:rotateX(-90deg);opacity:0;}to{transform:rotateX(0deg);opacity:1;}}
   @keyframes flipHide{from{transform:rotateX(0deg);opacity:1;}to{transform:rotateX(-90deg);opacity:0;}}
   .nav-sep .nav-sep-flourish{width:100%;max-width:170px;height:22px;display:block;margin:0 auto;}
@@ -400,7 +401,12 @@ var ui = {
   chartYear: null,
   chartQuarter: null,
   recurringMonth: null,
-  toolsCollapsed: false
+  toolsCollapsed: false,
+  grafOpen: false,
+  semYear: null,
+  semHalf: null,
+  semConcept: 'all',
+  semType: 'lineal'
 };
 var modalState = {};
 var autoBackupEnabled = true;
@@ -636,10 +642,12 @@ function renderApp(){
             '<span class="nav-sep-label">Mis Herramientas <span id="nav-tools-arrow">'+(ui.toolsCollapsed?'▸':'▾')+'</span></span>'+
           '</button>'+
           '<div class="nav-tools-group" id="nav-tools-group">'+
-            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'">'+navItem('graficos','Gráficos')+'</div>'+
+            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'">'+'<div style="width:100%;"><button type="button" class="nav-btn '+((ui.tab==='graficos'||ui.tab==='graficos_sem')?'active':'')+'" id="btn-graf" style="display:block;width:100%;text-align:left;">Gráficos '+(ui.grafOpen?'▴':'▾')+'</button>'+
+              '<div id="graf-sub" style="'+(ui.grafOpen?'':'display:none;')+'margin:6px 0 0 14px;">'+navItem('graficos','Por período')+'<div style="height:6px;"></div>'+navItem('graficos_sem','Semestral por concepto')+'</div></div>'+
+            '</div>'+
             '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button class="nav-btn" id="btn-open-calc-simple">Calculadora</button></div>'+
             '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button class="nav-btn" id="btn-open-calc">Calculadora Financiera</button></div>'+
-            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><button type="button" class="nav-btn" id="btn-fx" style="display:block;width:100%;text-align:left;">Valor de Cambio '+(ui.fxOpen?'▴':'▾')+'</button><div id="fx-sub" style="'+(ui.fxOpen?'':'display:none;')+'margin:6px 0 0 14px;"><a class="nav-btn" id="link-bccr" href="https://sdd.bccr.fi.cr/es/IndicadoresEconomicos/Inicio/Contenedor/6?Cuadro=1" target="_blank" rel="noopener" style="text-decoration:none;display:block;">BCCR</a><a class="nav-btn" id="link-davi" href="https://servicios.davivienda.cr/master/v1/davicotizador/" target="_blank" rel="noopener" style="text-decoration:none;display:block;margin-top:6px;">Davivienda</a></div></div>'+
+            '<div class="tool-flip" style="'+(ui.toolsCollapsed?'display:none;':'')+'"><div style="width:100%;"><button type="button" class="nav-btn" id="btn-fx" style="display:block;width:100%;text-align:left;">Valor de Cambio '+(ui.fxOpen?'▴':'▾')+'</button><div id="fx-sub" style="'+(ui.fxOpen?'':'display:none;')+'margin:6px 0 0 14px;"><a class="nav-btn" id="link-bccr" href="https://sdd.bccr.fi.cr/es/IndicadoresEconomicos/Inicio/Contenedor/6?Cuadro=1" target="_blank" rel="noopener" style="text-decoration:none;display:block;">BCCR</a><a class="nav-btn" id="link-davi" href="https://servicios.davivienda.cr/master/v1/davicotizador/" target="_blank" rel="noopener" style="text-decoration:none;display:block;margin-top:6px;">Davivienda</a></div></div></div>'+
           '</div>'+
         '</nav>'+
       '</aside>'+
@@ -655,6 +663,7 @@ function renderApp(){
   document.querySelectorAll('[data-nav]').forEach(function(btn){
     btn.addEventListener('click', function(){
       ui.tab = btn.getAttribute('data-nav');
+      if(ui.tab==='graficos' || ui.tab==='graficos_sem') ui.grafOpen = true;
       ui.pendingDeleteKey = null;
       renderApp();
     });
@@ -684,6 +693,12 @@ function renderApp(){
     closeGraficosIfOpen();
     openFinCalcModal();
   });
+  var grafBtn = document.getElementById('btn-graf');
+  if(grafBtn) grafBtn.addEventListener('click', function(){
+    ui.grafOpen = !ui.grafOpen;
+    if(ui.grafOpen && ui.tab!=='graficos' && ui.tab!=='graficos_sem'){ ui.tab='graficos'; ui.pendingDeleteKey=null; }
+    renderApp();
+  });
   var fxBtn = document.getElementById('btn-fx');
   if(fxBtn) fxBtn.addEventListener('click', function(){ ui.fxOpen = !ui.fxOpen; renderApp(); });
   var daviLink = document.getElementById('link-davi');
@@ -702,7 +717,7 @@ function renderApp(){
 }
 
 function closeGraficosIfOpen(){
-  if(ui.tab === 'graficos'){
+  if(ui.tab === 'graficos' || ui.tab === 'graficos_sem'){
     ui.tab = 'resumen';
     renderApp();
   }
@@ -1040,6 +1055,7 @@ function renderTabContent(){
     case 'movimientos': return renderMovimientosTab();
     case 'transferencias': return renderTransferenciasTab();
     case 'graficos': return renderGraficosTab();
+    case 'graficos_sem': return renderGraficosSemTab();
     case 'recurrentes': return renderRecurrentesTab();
     case 'cuentas': return renderCuentasTab();
     case 'categorias': return renderCategoriasTab();
@@ -1053,6 +1069,7 @@ function wireTabContentEvents(){
   if(ui.tab==='movimientos') wireMovimientosTab();
   else if(ui.tab==='transferencias') wireTransferenciasTab();
   else if(ui.tab==='graficos') wireGraficosTab();
+  else if(ui.tab==='graficos_sem') wireGraficosSemTab();
   else if(ui.tab==='recurrentes') wireRecurrentesTab();
   else if(ui.tab==='cuentas') wireCuentasTab();
   else if(ui.tab==='categorias') wireCategoriasTab();
@@ -1934,6 +1951,143 @@ function wireGraficosTab(){
     });
   });
   renderChartContainer();
+}
+
+
+/* ---------------------------------------------------------
+   GRÁFICOS SEMESTRALES (comportamiento mensual de cada concepto de gasto)
+--------------------------------------------------------- */
+function currentHalf(){ return parseInt(todayISO().slice(5,7),10) <= 6 ? 1 : 2; }
+
+function computeSemesterByConcepto(year, half){
+  var startM = half===1 ? 1 : 7;
+  var months = [];
+  for(var i=0;i<6;i++){ months.push(year+'-'+pad2(startM+i)); }
+  var map = {};
+  (state.catExpense||[]).forEach(function(c){ var n=(c||'').trim(); if(n) map[n] = [0,0,0,0,0,0]; });
+  state.transactions.forEach(function(t){
+    if(t.kind !== 'expense' || t.linkedTo || !t.date) return;
+    var idx = months.indexOf(t.date.slice(0,7));
+    if(idx < 0) return;
+    var acc = getAccount(t.accountId);
+    if(!acc || acc.currency !== 'CRC') return;
+    var cat = (t.category && t.category.trim()) ? t.category.trim() : 'Sin categoría';
+    if(!map[cat]) map[cat] = [0,0,0,0,0,0];
+    map[cat][idx] += t.amount;
+  });
+  var rows = Object.keys(map).map(function(k){
+    var vals = map[k].map(function(v){ return Math.round(v*100)/100; });
+    return { label:k, values:vals, total: Math.round(vals.reduce(function(a,b){return a+b;},0)*100)/100 };
+  });
+  rows.sort(function(a,b){ return b.total - a.total; });
+  return { months: months, rows: rows };
+}
+
+function semConceptOptions(){
+  var names = (state.catExpense||[]).map(function(c){ return (c||'').trim(); }).filter(Boolean);
+  var extra = {};
+  state.transactions.forEach(function(t){
+    if(t.kind==='expense' && !t.linkedTo){
+      var c = (t.category && t.category.trim()) ? t.category.trim() : 'Sin categoría';
+      if(names.indexOf(c)<0) extra[c]=1;
+    }
+  });
+  return names.concat(Object.keys(extra)).sort(function(a,b){ return a.localeCompare(b,'es'); });
+}
+
+function renderGraficosSemTab(){
+  if(!ui.semYear) ui.semYear = currentYear();
+  if(!ui.semHalf) ui.semHalf = currentHalf();
+  var opts = '<option value="all" '+(ui.semConcept==='all'?'selected':'')+'>Todos los conceptos</option>'+
+    semConceptOptions().map(function(n){ return '<option value="'+esc(n)+'" '+(n===ui.semConcept?'selected':'')+'>'+esc(n)+'</option>'; }).join('');
+  return '<div class="page-head"><h2>Gráficos semestrales por concepto</h2>'+
+      '<button class="btn btn-ghost btn-sm" id="btn-close-graficos">✕ Cerrar</button>'+
+    '</div>'+
+    '<div class="card">'+
+      '<p style="color:#000;font-size:15px;margin-top:0;">Comportamiento mensual de cada concepto de gasto en colones (₡) durante el semestre elegido.</p>'+
+      '<div class="filters-bar">'+
+        '<div class="field"><label>Año</label><select id="sem-year">'+yearOptionsHtml(ui.semYear)+'</select></div>'+
+        '<div class="field"><label>Semestre</label><select id="sem-half">'+
+          '<option value="1" '+(ui.semHalf===1?'selected':'')+'>Semestre 1 (enero-junio)</option>'+
+          '<option value="2" '+(ui.semHalf===2?'selected':'')+'>Semestre 2 (julio-diciembre)</option>'+
+        '</select></div>'+
+        '<div class="field"><label>Concepto</label><select id="sem-concept">'+opts+'</select></div>'+
+      '</div>'+
+      '<div class="segmented" style="max-width:300px;">'+
+        '<button type="button" data-sem-type="lineal" class="'+(ui.semType==='lineal'?'active':'')+'">Lineal</button>'+
+        '<button type="button" data-sem-type="barras" class="'+(ui.semType==='barras'?'active':'')+'">Barras</button>'+
+      '</div>'+
+      '<div id="sem-container"></div>'+
+    '</div>';
+}
+
+var semChartInstance = null;
+
+function renderSemContainer(){
+  var container = document.getElementById('sem-container');
+  if(!container) return;
+  if(typeof Chart === 'undefined'){
+    container.innerHTML = '<div class="empty-state">No se pudo cargar el motor de gráficos (se necesita conexión a internet la primera vez). Conecte la tablet a internet y vuelva a intentar.</div>';
+    return;
+  }
+  var res = computeSemesterByConcepto(ui.semYear, ui.semHalf);
+  var rows = res.rows.filter(function(r){ return ui.semConcept==='all' ? r.total>0 : r.label===ui.semConcept; });
+  if(rows.length===0 || rows.every(function(r){ return r.total===0; })){
+    if(semChartInstance){ semChartInstance.destroy(); semChartInstance = null; }
+    container.innerHTML = '<div class="empty-state">No hay gastos en colones registrados para ese semestre.</div>';
+    return;
+  }
+  var labels = res.months.map(function(ym){ var m=parseInt(ym.slice(5,7),10); var n=MESES_ES[m-1]; return n.charAt(0).toUpperCase()+n.slice(1,3); });
+  var colTotals = [0,0,0,0,0,0];
+  rows.forEach(function(r){ r.values.forEach(function(v,i){ colTotals[i]+=v; }); });
+  var grand = rows.reduce(function(s,r){ return s+r.total; },0);
+  var head = '<tr><th>Concepto</th>'+res.months.map(function(ym,i){ return '<th class="num">'+labels[i]+'</th>'; }).join('')+'<th class="num">Total</th></tr>';
+  var body = rows.map(function(r,i){
+    return '<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+GRAFICOS_COLORES[i%GRAFICOS_COLORES.length]+';margin-right:8px;"></span>'+esc(r.label)+'</td>'+
+      r.values.map(function(v){ return '<td class="num">'+fmtCurrency(v,'CRC')+'</td>'; }).join('')+
+      '<td class="num" style="font-weight:700;">'+fmtCurrency(r.total,'CRC')+'</td></tr>';
+  }).join('');
+  var foot = '<tr><td style="font-weight:700;">Total</td>'+colTotals.map(function(v){ return '<td class="num" style="font-weight:700;">'+fmtCurrency(Math.round(v*100)/100,'CRC')+'</td>'; }).join('')+
+    '<td class="num" style="font-weight:700;">'+fmtCurrency(Math.round(grand*100)/100,'CRC')+'</td></tr>';
+  container.innerHTML =
+    '<div style="position:relative;height:380px;margin-top:16px;"><canvas id="sem-chart"></canvas></div>'+
+    '<div style="overflow-x:auto;"><table style="margin-top:18px;"><thead>'+head+'</thead><tbody>'+body+foot+'</tbody></table></div>';
+
+  var isLine = ui.semType === 'lineal';
+  var datasets = rows.map(function(r,i){
+    var col = GRAFICOS_COLORES[i%GRAFICOS_COLORES.length];
+    return { label:r.label, data:r.values, backgroundColor: isLine ? col : col, borderColor: col, borderWidth:2, fill:false, tension:0.25, pointBackgroundColor: col };
+  });
+  if(semChartInstance){ semChartInstance.destroy(); semChartInstance = null; }
+  semChartInstance = new Chart(document.getElementById('sem-chart').getContext('2d'), {
+    type: isLine ? 'line' : 'bar',
+    data: { labels: labels, datasets: datasets },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins: {
+        legend: { display: true, position:'bottom' },
+        tooltip: { callbacks: { label: function(c){ var v=(c.parsed && typeof c.parsed==='object')?c.parsed.y:c.parsed; return c.dataset.label+': '+fmtCurrency(v,'CRC'); } } }
+      },
+      scales: { y: { beginAtZero:true, ticks:{ callback:function(v){ return fmtCurrency(v,'CRC'); } } } }
+    }
+  });
+}
+
+function wireGraficosSemTab(){
+  var closeBtn = document.getElementById('btn-close-graficos');
+  if(closeBtn) closeBtn.addEventListener('click', function(){ ui.tab='resumen'; renderApp(); });
+  document.getElementById('sem-year').addEventListener('change', function(){ ui.semYear = parseInt(this.value,10); renderSemContainer(); });
+  document.getElementById('sem-half').addEventListener('change', function(){ ui.semHalf = parseInt(this.value,10); renderSemContainer(); });
+  document.getElementById('sem-concept').addEventListener('change', function(){ ui.semConcept = this.value; renderSemContainer(); });
+  document.querySelectorAll('[data-sem-type]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      ui.semType = btn.getAttribute('data-sem-type');
+      document.querySelectorAll('[data-sem-type]').forEach(function(b){ b.classList.remove('active'); });
+      btn.classList.add('active');
+      renderSemContainer();
+    });
+  });
+  renderSemContainer();
 }
 
 /* ---------------------------------------------------------
