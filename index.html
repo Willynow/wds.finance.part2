@@ -1992,7 +1992,9 @@ function semConceptOptions(){
       if(names.indexOf(c)<0) extra[c]=1;
     }
   });
-  return names.concat(Object.keys(extra)).sort(function(a,b){ return a.localeCompare(b,'es'); });
+  var all = names.concat(Object.keys(extra));
+  if(all.indexOf('Varios')<0) all.push('Varios');
+  return all.sort(function(a,b){ return a.localeCompare(b,'es'); });
 }
 
 function renderGraficosSemTab(){
@@ -2004,7 +2006,7 @@ function renderGraficosSemTab(){
       '<button class="btn btn-ghost btn-sm" id="btn-close-graficos">✕ Cerrar</button>'+
     '</div>'+
     '<div class="card">'+
-      '<p style="color:#000;font-size:15px;margin-top:0;">Comportamiento mensual de cada concepto de gasto en colones (₡) durante el semestre elegido.</p>'+
+      '<p style="color:#000;font-size:15px;margin-top:0;">Comportamiento mensual de cada concepto de gasto en colones (₡) durante el semestre elegido. Los conceptos que sumen menos de '+fmtCurrency(GRAFICOS_UMBRAL,'CRC')+' en el semestre se agrupan en "Varios".</p>'+
       '<div class="filters-bar">'+
         '<div class="field"><label>Año</label><select id="sem-year">'+yearOptionsHtml(ui.semYear)+'</select></div>'+
         '<div class="field"><label>Semestre</label><select id="sem-half">'+
@@ -2031,7 +2033,23 @@ function renderSemContainer(){
     return;
   }
   var res = computeSemesterByConcepto(ui.semYear, ui.semHalf);
-  var rows = res.rows.filter(function(r){ return ui.semConcept==='all' ? r.total>0 : r.label===ui.semConcept; });
+  // Conceptos cuyo total del semestre es menor al umbral se agrupan en "Varios"
+  var big = [], varios = null;
+  res.rows.forEach(function(r){
+    if(r.total <= 0) return;
+    if(r.total < GRAFICOS_UMBRAL || r.label === 'Varios'){
+      if(!varios) varios = { label:'Varios', values:[0,0,0,0,0,0], total:0 };
+      r.values.forEach(function(v,i){ varios.values[i] += v; });
+      varios.total += r.total;
+    } else { big.push(r); }
+  });
+  if(varios){
+    varios.values = varios.values.map(function(v){ return Math.round(v*100)/100; });
+    varios.total = Math.round(varios.total*100)/100;
+    big.push(varios);
+  }
+  big.sort(function(a,b){ return b.total - a.total; });
+  var rows = big.filter(function(r){ return ui.semConcept==='all' ? true : r.label===ui.semConcept; });
   if(rows.length===0 || rows.every(function(r){ return r.total===0; })){
     if(semChartInstance){ semChartInstance.destroy(); semChartInstance = null; }
     container.innerHTML = '<div class="empty-state">No hay gastos en colones registrados para ese semestre.</div>';
